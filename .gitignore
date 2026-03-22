@@ -1,0 +1,5 @@
+.pytest_cache/
+__pycache__/
+*.py[cod]
+.venv/
+config/codex_supervisor_profiles.json
