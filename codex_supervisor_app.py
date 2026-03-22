@@ -312,6 +312,7 @@ class SupervisorWorker(threading.Thread):
 
 
 class CodexSupervisorApp:
+    CAPTURE_DELAY_SECONDS = 5
     DEFAULT_PROMPT = (
         "Continue executing the next unblocked item from the current plan. "
         "Do not stop after one chunk of work. Only stop for a real blocker, "
@@ -347,6 +348,7 @@ class CodexSupervisorApp:
         self.codex_countdown_var = tk.StringVar(value="Waiting to start")
         self.user_countdown_var = tk.StringVar(value="Waiting to start")
         self.cooldown_countdown_var = tk.StringVar(value="Waiting to start")
+        self.capture_countdown_var = tk.StringVar(value="Ready")
         self.dry_run_var = tk.BooleanVar(value=False)
         self.prompt_text: tk.Text | None = None
 
@@ -354,6 +356,8 @@ class CodexSupervisorApp:
         self._active_config: SupervisorConfig | None = None
         self._worker: SupervisorWorker | None = None
         self._latest_state: SupervisorState | None = None
+        self._capture_countdown_active = False
+        self._capture_deadline_monotonic = 0.0
         self._status_row = 0
         self._status_col = 0
         self._profiles = load_profiles()
@@ -412,6 +416,10 @@ class CodexSupervisorApp:
         input_value_label.pack(side="left", padx=(12, 8))
         capture_button = ttk.Button(input_frame, text="Capture in 5s", command=self.capture_input_point)
         capture_button.pack(side="left")
+        self.capture_progress = ttk.Progressbar(input_frame, mode="determinate", maximum=100, length=120)
+        self.capture_progress.pack(side="left", padx=(10, 8))
+        capture_countdown_label = ttk.Label(input_frame, textvariable=self.capture_countdown_var, width=8)
+        capture_countdown_label.pack(side="left")
         enter_radio = ttk.Radiobutton(input_frame, text="Enter sends", variable=self.send_mode_var, value="enter")
         enter_radio.pack(side="left", padx=(14, 0))
         ctrl_enter_radio = ttk.Radiobutton(input_frame, text="Ctrl+Enter sends", variable=self.send_mode_var, value="ctrl_enter")
@@ -449,14 +457,14 @@ class CodexSupervisorApp:
         status.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
         status.columnconfigure(1, weight=1)
         status.columnconfigure(3, weight=1)
-        self._add_status_row(status, "State", self.status_var)
-        self._add_status_row(status, "Mode", self.mode_var)
-        self._add_status_row(status, "Last poll", self.last_check_var)
-        self._add_status_row(status, "Change score", self.change_score_var)
-        self._add_status_row(status, "Gate", self.gate_var)
-        self._add_status_row(status, "Last error", self.last_error_var)
-        self._add_status_row(status, "Last action", self.last_action_var)
-        self._add_status_row(status, "Nudges sent", self.nudges_var)
+        self._add_status_row(status, "State", self.status_var, "Current supervisor state such as idle, active, monitoring, nudged, stopped, or error.")
+        self._add_status_row(status, "Mode", self.mode_var, "Whether the current configuration is in live-send mode or dry-run mode.")
+        self._add_status_row(status, "Last poll", self.last_check_var, "Time of the most recent screen observation against the target Codex window.")
+        self._add_status_row(status, "Change score", self.change_score_var, "Visual difference score from the latest screen sample in the monitored part of the Codex window.")
+        self._add_status_row(status, "Gate", self.gate_var, "The main reason a nudge is waiting, or whether the current session is eligible to send now.")
+        self._add_status_row(status, "Last error", self.last_error_var, "Most recent monitoring or automation error encountered by the app.")
+        self._add_status_row(status, "Last action", self.last_action_var, "Most recent meaningful action taken, such as a sent nudge, preview, focus test, or capture.")
+        self._add_status_row(status, "Nudges sent", self.nudges_var, "How many continuation nudges have been sent or simulated in the current session.")
 
         timers = ttk.LabelFrame(lower, text="Countdown Timers")
         timers.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
@@ -495,6 +503,11 @@ class CodexSupervisorApp:
         self.log_text = tk.Text(log_frame, height=8, wrap="word", state="disabled")
         self.log_text.pack(fill="both", expand=True, padx=8, pady=8)
 
+        ToolTip(form, "Configuration section for window targeting, timing thresholds, profiles, and input capture settings.")
+        ToolTip(prompt_frame, "Prompt editor for the text that will be pasted into Codex when a continuation nudge is sent.")
+        ToolTip(status, "Live status summary showing what the supervisor is doing and why it may or may not be ready to nudge.")
+        ToolTip(timers, "Live countdown bars for session duration, idle thresholds, and nudge cooldown timing.")
+        ToolTip(log_frame, "Scrollable event log of the app's recent polling, capture, and send activity.")
         ToolTip(self.profile_combo, "Choose a saved preset of timings, prompt text, and input-point settings.")
         ToolTip(profile_label, "Choose a saved preset of timings, prompt text, and input-point settings.")
         ToolTip(load_button, "Load the selected profile into the form.")
@@ -504,6 +517,8 @@ class CodexSupervisorApp:
         ToolTip(input_label, "Relative screen position inside the Codex window where the prompt should be pasted.")
         ToolTip(input_value_label, "Relative screen position inside the Codex window where the prompt should be pasted.")
         ToolTip(capture_button, "Waits five seconds, then records the current mouse position relative to the Codex window.")
+        ToolTip(self.capture_progress, "Visual countdown showing how long remains before the current input-point capture is sampled.")
+        ToolTip(capture_countdown_label, "Visual countdown showing how long remains before the current input-point capture is sampled.")
         ToolTip(enter_radio, "Use Enter to submit the continuation prompt.")
         ToolTip(ctrl_enter_radio, "Use Ctrl+Enter to submit the continuation prompt.")
         ToolTip(dry_run_check, "Monitor and log would-be nudges without actually typing into Codex.")
@@ -523,11 +538,15 @@ class CodexSupervisorApp:
         ToolTip(field_label, tooltip)
         ToolTip(entry, tooltip)
 
-    def _add_status_row(self, parent: ttk.LabelFrame, label: str, variable: tk.StringVar) -> None:
+    def _add_status_row(self, parent: ttk.LabelFrame, label: str, variable: tk.StringVar, tooltip: str) -> None:
         row = self._status_row
         col = self._status_col * 2
-        ttk.Label(parent, text=f"{label}:", font=self._label_font).grid(row=row, column=col, sticky="w", padx=8, pady=4)
-        ttk.Label(parent, textvariable=variable).grid(row=row, column=col + 1, sticky="w", padx=8, pady=4)
+        status_label = ttk.Label(parent, text=f"{label}:", font=self._label_font)
+        status_label.grid(row=row, column=col, sticky="w", padx=8, pady=4)
+        value_label = ttk.Label(parent, textvariable=variable)
+        value_label.grid(row=row, column=col + 1, sticky="w", padx=8, pady=4)
+        ToolTip(status_label, tooltip)
+        ToolTip(value_label, tooltip)
         if self._status_col == 0:
             self._status_col = 1
         else:
@@ -647,6 +666,9 @@ class CodexSupervisorApp:
         self.codex_progress["value"] = 0.0
         self.cooldown_countdown_var.set("0s")
         self.cooldown_progress["value"] = 100.0
+        if not self._capture_countdown_active:
+            self.capture_countdown_var.set("Ready")
+            self.capture_progress["value"] = 0.0
         try:
             user_idle_seconds = WindowsUserActivity.idle_seconds()
             user_remaining = max(0.0, config.user_idle_seconds - user_idle_seconds)
@@ -894,25 +916,52 @@ class CodexSupervisorApp:
             excluded_titles=(self.root.title(),),
         )
 
+    def _start_capture_countdown(self) -> None:
+        self._capture_countdown_active = True
+        self._capture_deadline_monotonic = time.monotonic() + self.CAPTURE_DELAY_SECONDS
+        self._update_capture_countdown()
+
+    def _update_capture_countdown(self) -> None:
+        if not self._capture_countdown_active:
+            self.capture_countdown_var.set("Ready")
+            self.capture_progress["value"] = 0.0
+            return
+        remaining = max(0.0, self._capture_deadline_monotonic - time.monotonic())
+        self.capture_countdown_var.set(self._format_seconds(remaining))
+        self.capture_progress["value"] = self._progress_value(remaining, float(self.CAPTURE_DELAY_SECONDS))
+        if remaining > 0:
+            self.root.after(100, self._update_capture_countdown)
+
+    def _finish_capture_countdown(self) -> None:
+        self._capture_countdown_active = False
+        self.capture_countdown_var.set("Ready")
+        self.capture_progress["value"] = 0.0
+
     def capture_input_point(self) -> None:
         if IMPORT_ERROR is not None:
             messagebox.showerror("Missing dependency", f"Install requirements first: {IMPORT_ERROR}")
             return
+        if self._capture_countdown_active:
+            messagebox.showinfo("Capture running", "An input-point capture countdown is already in progress.")
+            return
         self._append_log("Capture armed. Put the mouse over the Codex input box; sampling in 5 seconds.")
+        self._start_capture_countdown()
 
         def worker() -> None:
             try:
-                time.sleep(5)
+                time.sleep(self.CAPTURE_DELAY_SECONDS)
                 title_filter = self.window_title_var.get().strip()
                 if not title_filter:
                     raise RuntimeError("Window title filter cannot be empty.")
                 bridge = DesktopCodexBridge(title_filter, (0, 0), float(self.monitor_ratio_var.get()))
                 offset = bridge.capture_relative_mouse_position()
             except Exception as exc:
+                self.root.after(0, self._finish_capture_countdown)
                 self.root.after(0, lambda: messagebox.showerror("Capture failed", str(exc)))
                 return
 
             def apply() -> None:
+                self._finish_capture_countdown()
                 self._input_offset = offset
                 self.input_point_var.set(f"{offset[0]}, {offset[1]}")
                 self._append_log(f"Captured input point at relative offset {offset[0]}, {offset[1]}.")
