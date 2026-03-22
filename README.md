@@ -36,12 +36,25 @@ launch_codex_supervisor.cmd
 
 ## What the GUI does
 
-- Session setup lets you choose the target window title, session duration, idle thresholds, monitor ratio, and cooldown timing.
-- Profiles let you save and reload repeatable supervisor presets, including prompt text and the captured input point.
-- Input capture records the click location for the Codex input box, with an inline 5-second visual countdown beside the capture button.
-- Send mode controls whether prompts submit with `Enter` or `Ctrl+Enter`, and dry run lets you validate behavior without typing into Codex.
-- Status and countdown panels show why the app is waiting, whether it is eligible to nudge, and how much time remains on each gating condition.
-- Prompt and event log help you customize the continuation instruction and inspect what the supervisor is doing in real time.
+The annotated screenshot calls out these areas:
+
+- `1. Session settings`: choose the target window title, session duration, idle thresholds, polling cadence, cooldown, and monitor ratio.
+- `2. Profiles and input capture`: save or reload presets, store the input-point offset, and use the inline 5-second capture countdown.
+- `3. Continuation prompt`: edit the instruction that will be pasted into Codex whenever a nudge is allowed.
+- `4. Action buttons`: start or stop monitoring, preview the click target, focus the input point, or send a one-shot validation nudge.
+- `5. Live status`: see the current supervisor state, gate reason, last action, last error, and total nudge count.
+- `6. Countdown timers`: watch session remaining time, Codex idle time, user idle time, and nudge cooldown progress.
+- `7. Event log`: inspect recent activity for troubleshooting and confidence while the supervisor runs.
+
+## Regenerating screenshots
+
+If the UI changes, regenerate the documentation images from the live app window with:
+
+```powershell
+python scripts\generate_gui_docs.py
+```
+
+The script captures the current `Codex Continuation Supervisor` window, saves a plain screenshot, and generates an annotated version with extra canvas space so callouts do not overlap or get cut off.
 
 ## Test
 
