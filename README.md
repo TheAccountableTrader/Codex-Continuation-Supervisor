@@ -24,6 +24,25 @@ py -3 -m venv .venv
 launch_codex_supervisor.cmd
 ```
 
+## GUI walkthrough
+
+### Main window
+
+![Codex Continuation Supervisor main window](docs/images/gui-overview.png)
+
+### Highlighted areas
+
+![Codex Continuation Supervisor highlighted interface](docs/images/gui-highlights.png)
+
+## What the GUI does
+
+- Session setup lets you choose the target window title, session duration, idle thresholds, monitor ratio, and cooldown timing.
+- Profiles let you save and reload repeatable supervisor presets, including prompt text and the captured input point.
+- Input capture records the click location for the Codex input box, with an inline 5-second visual countdown beside the capture button.
+- Send mode controls whether prompts submit with `Enter` or `Ctrl+Enter`, and dry run lets you validate behavior without typing into Codex.
+- Status and countdown panels show why the app is waiting, whether it is eligible to nudge, and how much time remains on each gating condition.
+- Prompt and event log help you customize the continuation instruction and inspect what the supervisor is doing in real time.
+
 ## Test
 
 ```powershell
